@@ -62,7 +62,7 @@ export function PublicLandingView() {
           <div className='mt-6 flex flex-wrap justify-center gap-3'>
             <Link to='/'>
               <Button size='lg' className='gap-2'>
-                Launch 3-Role Pilot Dashboard
+                Open Compliance Dashboard
                 <ArrowRight className='h-4 w-4' />
               </Button>
             </Link>

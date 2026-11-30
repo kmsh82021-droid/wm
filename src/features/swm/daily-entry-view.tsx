@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import { useNavigate } from '@tanstack/react-router'
-import { Camera, CheckCircle2, LocateFixed, Lock, Upload } from 'lucide-react'
+import { Link, useNavigate } from '@tanstack/react-router'
+import { Camera, CheckCircle2, LocateFixed, Lock, Plus, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -31,7 +31,7 @@ import { RoleContextBanner } from './role-banner'
 export function DailyEntryView() {
   const { t } = useT()
   const navigate = useNavigate()
-  const { mode, profile, accessToken } = useWmAuthStore()
+  const { profile, accessToken } = useWmAuthStore()
   const { sites, vendors, loadData, addLog } = useWasteDataStore()
 
   const [siteId, setSiteId] = useState('')
@@ -60,8 +60,10 @@ export function DailyEntryView() {
   const [submitting, setSubmitting] = useState(false)
 
   useEffect(() => {
-    void loadData(mode, profile)
-  }, [mode, profile, loadData])
+    void loadData(profile)
+  }, [profile, loadData])
+
+  if (!profile) return null
 
   const effectiveSiteId = siteId || sites[0]?.id || ''
   const effectiveVendorId = vendorId || vendors[0]?.id || ''
@@ -85,7 +87,7 @@ export function DailyEntryView() {
 
   const handlePhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
-    if (!file) return
+    if (!file || !accessToken) return
     setUploadingPhoto(true)
     try {
       const selectedSite = sites.find((s) => s.id === effectiveSiteId)
@@ -98,16 +100,9 @@ export function DailyEntryView() {
       setPhotoSizeKb(kb)
       setPhotoPreviewUrl(URL.createObjectURL(compressed))
 
-      if (mode === 'live' && accessToken) {
-        const uploaded = await uploadProofToCloudinary(compressed, accessToken)
-        setPhotoUploadedUrl(uploaded.url)
-        toast.success(`Compressed to ${kb} KB WebP & uploaded to Cloudinary.`)
-      } else {
-        setPhotoUploadedUrl(null)
-        toast.success(
-          `Compressed to ${kb} KB WebP locally (sign in live to upload to Cloudinary).`
-        )
-      }
+      const uploaded = await uploadProofToCloudinary(compressed, accessToken)
+      setPhotoUploadedUrl(uploaded.url)
+      toast.success(`Compressed to ${kb} KB WebP & uploaded to Cloudinary.`)
     } catch (err) {
       toast.error(
         err instanceof Error ? err.message : 'Photo compression/upload failed'
@@ -119,7 +114,7 @@ export function DailyEntryView() {
 
   const handleSubmit = async (status: 'draft' | 'submitted') => {
     if (!effectiveSiteId) {
-      toast.error('Please select a BWG site.')
+      toast.error('Please create/select a BWG site first.')
       return
     }
     if (!collectorName.trim()) {
@@ -156,11 +151,10 @@ export function DailyEntryView() {
         ebwgr_cert_ref: ebwgrCertRef.trim(),
         gps_lat: gps?.lat ?? null,
         gps_lng: gps?.lng ?? null,
-        overview_photo_url: photoUploadedUrl || photoPreviewUrl,
+        overview_photo_url: photoUploadedUrl,
         status,
         notes: notes.trim(),
       },
-      mode,
       profile
     )
     setSubmitting(false)
@@ -171,7 +165,7 @@ export function DailyEntryView() {
     }
     toast.success(
       status === 'draft'
-        ? 'Draft saved.'
+        ? 'Draft saved to Supabase.'
         : 'Daily SWM 2026 waste entry submitted!'
     )
     void navigate({ to: '/' })
@@ -202,18 +196,35 @@ export function DailyEntryView() {
               <CardDescription>{t.readOnlyNotice}</CardDescription>
             </CardHeader>
           </Card>
+        ) : sites.length === 0 ? (
+          <Card className='mx-auto max-w-2xl border-dashed'>
+            <CardHeader>
+              <CardTitle>Add a BWG Site Before Logging Waste</CardTitle>
+              <CardDescription>
+                No sites exist in your account yet. Register your first BWG site
+                under Sites &amp; Vendors to begin submitting daily logs.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <Link to='/sites'>
+                <Button className='gap-1.5'>
+                  <Plus className='h-4 w-4' />
+                  Go to Sites &amp; Vendors
+                </Button>
+              </Link>
+            </CardContent>
+          </Card>
         ) : (
           <Card className='mx-auto max-w-3xl'>
             <CardHeader>
               <CardTitle>Daily SWM Rules, 2026 Waste Logging Sheet</CardTitle>
               <CardDescription>
                 Log segregated weights across all 4 statutory streams + on-site
-                compost/biogas output. Photos are optional & auto-compressed to
-                ~70 KB WebP.
+                compost/biogas output. Photos are optional &amp; auto-compressed
+                to ~70 KB WebP.
               </CardDescription>
             </CardHeader>
             <CardContent className='space-y-5'>
-              {/* Site, Date & Registered Vendor */}
               <div className='grid gap-4 sm:grid-cols-2'>
                 <div className='space-y-1.5'>
                   <Label>BWG Site *</Label>
@@ -240,7 +251,7 @@ export function DailyEntryView() {
                 </div>
 
                 <div className='space-y-1.5'>
-                  <Label>Registered Vendor (Rule 6g Verified)</Label>
+                  <Label>Registered Vendor (Rule 6g)</Label>
                   <select
                     className='flex h-9 w-full rounded-md border bg-background px-3 text-sm'
                     value={effectiveVendorId}
@@ -258,14 +269,13 @@ export function DailyEntryView() {
                 <div className='space-y-1.5'>
                   <Label>Collector / Operator Name *</Label>
                   <Input
-                    placeholder='e.g. Ramesh Kumar'
+                    placeholder='Operator / supervisor name'
                     value={collectorName}
                     onChange={(e) => setCollectorName(e.target.value)}
                   />
                 </div>
               </div>
 
-              {/* 4 Statutory SWM 2026 Streams */}
               <div className='rounded-xl border p-4'>
                 <div className='mb-3 flex items-center justify-between'>
                   <span className='text-sm font-semibold'>
@@ -340,7 +350,6 @@ export function DailyEntryView() {
                 </div>
               </div>
 
-              {/* On-Site Output + GST / EBWGR Compliance Fields */}
               <div className='grid gap-4 sm:grid-cols-2'>
                 <div className='space-y-1.5'>
                   <Label>{t.compostOutput}</Label>
@@ -392,7 +401,7 @@ export function DailyEntryView() {
                 <div className='space-y-1.5'>
                   <Label>GST Invoice # (Rule 41(1)(xviii) optional)</Label>
                   <Input
-                    placeholder='e.g. INV-LKO-26-501'
+                    placeholder='Invoice number'
                     value={gstInvoiceNo}
                     onChange={(e) => setGstInvoiceNo(e.target.value)}
                   />
@@ -407,11 +416,10 @@ export function DailyEntryView() {
                 </div>
               </div>
 
-              {/* GPS Geo-Tag + Optional Compressed Proof Photo (Cloudinary) */}
               <div className='flex flex-col gap-3 rounded-xl border bg-muted/30 p-4 sm:flex-row sm:items-center sm:justify-between'>
                 <div className='space-y-1'>
                   <div className='text-sm font-semibold'>
-                    GPS Geo-Tag & Optional Periodic Proof Photo
+                    GPS Geo-Tag &amp; Optional Periodic Proof Photo
                   </div>
                   <p className='text-xs text-muted-foreground'>
                     Not required daily. If attached, browser compresses to ~70 KB
@@ -441,7 +449,7 @@ export function DailyEntryView() {
                       <Camera className='h-4 w-4' />
                     )}
                     <span>
-                      {uploadingPhoto ? 'Compressing...' : 'Optional Photo'}
+                      {uploadingPhoto ? 'Uploading...' : 'Optional Photo'}
                     </span>
                     <input
                       type='file'
@@ -464,12 +472,10 @@ export function DailyEntryView() {
                   />
                   <div className='text-xs'>
                     <div className='font-semibold'>
-                      Compressed WebP ready ({photoSizeKb} KB)
+                      Compressed WebP uploaded ({photoSizeKb} KB)
                     </div>
                     <div className='text-muted-foreground'>
-                      {photoUploadedUrl
-                        ? 'Uploaded to Cloudinary (0 transformation credits used)'
-                        : 'Local preview (live login uploads to Cloudinary)'}
+                      Stored on Cloudinary (0 server transformation credits used)
                     </div>
                   </div>
                 </div>
@@ -479,7 +485,7 @@ export function DailyEntryView() {
                 <Label>Operational Notes (optional)</Label>
                 <Textarea
                   rows={2}
-                  placeholder='e.g. OWC batch completed, dry waste baled & handed over...'
+                  placeholder='Operational notes or handover remarks'
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                 />

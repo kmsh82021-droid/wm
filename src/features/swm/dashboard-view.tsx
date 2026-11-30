@@ -16,6 +16,7 @@ import {
   ClipboardPlus,
   Edit3,
   Leaf,
+  Plus,
   Recycle,
   Scale,
 } from 'lucide-react'
@@ -51,8 +52,8 @@ import { RoleContextBanner } from './role-banner'
 
 export function SwmDashboardView() {
   const { t } = useT()
-  const { mode, profile } = useWmAuthStore()
-  const { sites, logs, loadData, correctLog, verifyLogAsVendor } =
+  const profile = useWmAuthStore((s) => s.profile)
+  const { sites, logs, lastError, loadData, correctLog, verifyLogAsVendor } =
     useWasteDataStore()
 
   const [editingLog, setEditingLog] = useState<DailyWasteLog | null>(null)
@@ -65,8 +66,8 @@ export function SwmDashboardView() {
   const [editReason, setEditReason] = useState('')
 
   useEffect(() => {
-    void loadData(mode, profile)
-  }, [mode, profile, loadData])
+    void loadData(profile)
+  }, [profile, loadData])
 
   const totals = useMemo(() => {
     return logs.reduce(
@@ -113,6 +114,8 @@ export function SwmDashboardView() {
     return Array.from(byDate.values())
   }, [logs])
 
+  if (!profile) return null
+
   const openEditDialog = (log: DailyWasteLog) => {
     setEditingLog(log)
     setEditWet(String(log.wet_kg))
@@ -142,7 +145,6 @@ export function SwmDashboardView() {
         status: editingLog.status,
         edit_reason: editReason.trim(),
       },
-      mode,
       profile
     )
     if (res.error) {
@@ -154,7 +156,7 @@ export function SwmDashboardView() {
   }
 
   const handleVendorVerify = async (logId: string) => {
-    const res = await verifyLogAsVendor(logId, mode, profile)
+    const res = await verifyLogAsVendor(logId, profile)
     if (res.error) toast.error(res.error)
     else toast.success('Pickup verified & signed off by Registered Vendor.')
   }
@@ -184,6 +186,12 @@ export function SwmDashboardView() {
 
       <Main>
         <RoleContextBanner />
+
+        {lastError && (
+          <div className='mb-4 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive'>
+            Supabase query note: {lastError}
+          </div>
+        )}
 
         {/* 4 KPI Cards */}
         <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-4'>
@@ -256,31 +264,57 @@ export function SwmDashboardView() {
           </Card>
         </div>
 
+        {/* Empty-State Quick Start when DB has 0 sites or 0 logs */}
+        {sites.length === 0 && (
+          <Card className='mt-4 border-dashed'>
+            <CardHeader>
+              <CardTitle>No BWG Sites Registered Yet</CardTitle>
+              <CardDescription>
+                Your database is clean with zero seed data. Add your first real
+                BWG site (and optionally Rule 6(g) vendors) to start logging
+                daily waste records.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <Link to='/sites'>
+                <Button className='gap-1.5'>
+                  <Plus className='h-4 w-4' />
+                  Add Your First BWG Site
+                </Button>
+              </Link>
+            </CardContent>
+          </Card>
+        )}
+
         {/* 4-Stream SWM 2026 Chart */}
-        <Card className='mt-4'>
-          <CardHeader>
-            <CardTitle>SWM Rules, 2026 — 4-Stream Daily Segregation (kg)</CardTitle>
-            <CardDescription>
-              Statutory bin colours: Green (Wet), Blue (Dry), Red (Sanitary),
-              Amber (Special Care)
-            </CardDescription>
-          </CardHeader>
-          <CardContent className='h-72'>
-            <ResponsiveContainer width='100%' height='100%'>
-              <BarChart data={chartData}>
-                <CartesianGrid strokeDasharray='3 3' className='stroke-muted' />
-                <XAxis dataKey='date' fontSize={12} />
-                <YAxis fontSize={12} />
-                <Tooltip />
-                <Legend />
-                <Bar dataKey='Wet' stackId='a' fill='#16a34a' />
-                <Bar dataKey='Dry' stackId='a' fill='#2563eb' />
-                <Bar dataKey='Sanitary' stackId='a' fill='#dc2626' />
-                <Bar dataKey='Special' stackId='a' fill='#d97706' />
-              </BarChart>
-            </ResponsiveContainer>
-          </CardContent>
-        </Card>
+        {chartData.length > 0 && (
+          <Card className='mt-4'>
+            <CardHeader>
+              <CardTitle>
+                SWM Rules, 2026 — 4-Stream Daily Segregation (kg)
+              </CardTitle>
+              <CardDescription>
+                Statutory bin colours: Green (Wet), Blue (Dry), Red (Sanitary),
+                Amber (Special Care)
+              </CardDescription>
+            </CardHeader>
+            <CardContent className='h-72'>
+              <ResponsiveContainer width='100%' height='100%'>
+                <BarChart data={chartData}>
+                  <CartesianGrid strokeDasharray='3 3' className='stroke-muted' />
+                  <XAxis dataKey='date' fontSize={12} />
+                  <YAxis fontSize={12} />
+                  <Tooltip />
+                  <Legend />
+                  <Bar dataKey='Wet' stackId='a' fill='#16a34a' />
+                  <Bar dataKey='Dry' stackId='a' fill='#2563eb' />
+                  <Bar dataKey='Sanitary' stackId='a' fill='#dc2626' />
+                  <Bar dataKey='Special' stackId='a' fill='#d97706' />
+                </BarChart>
+              </ResponsiveContainer>
+            </CardContent>
+          </Card>
+        )}
 
         {/* Recent Daily Waste Ledger */}
         <Card className='mt-4'>
@@ -288,8 +322,7 @@ export function SwmDashboardView() {
             <div>
               <CardTitle>Recent Daily Waste Logs</CardTitle>
               <CardDescription>
-                Shared live across authorized Client, Registered Vendor, and
-                Nagar Nigam roles
+                Live Supabase records scoped by PostgreSQL Row-Level Security
               </CardDescription>
             </div>
             <Link to='/reports'>
@@ -299,114 +332,130 @@ export function SwmDashboardView() {
             </Link>
           </CardHeader>
           <CardContent className='overflow-x-auto'>
-            <table className='w-full text-left text-sm'>
-              <thead>
-                <tr className='border-b text-xs text-muted-foreground'>
-                  <th className='py-2 pr-3'>Date</th>
-                  <th className='py-2 pr-3'>BWG Site</th>
-                  <th className='py-2 pr-3'>Wet / Dry / San / Spc (kg)</th>
-                  <th className='py-2 pr-3'>Compost</th>
-                  <th className='py-2 pr-3'>Vendor / Collector</th>
-                  <th className='py-2 pr-3'>Status</th>
-                  <th className='py-2 text-right'>Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {logs.map((log) => (
-                  <tr key={log.id} className='border-b last:border-0'>
-                    <td className='py-2.5 pr-3 font-mono text-xs'>
-                      {log.log_date}
-                    </td>
-                    <td className='py-2.5 pr-3 font-medium'>
-                      {log.site_name || log.site_id}
-                      {log.gst_invoice_no && (
-                        <div className='text-xs text-muted-foreground'>
-                          GST Inv: {log.gst_invoice_no}
-                        </div>
-                      )}
-                    </td>
-                    <td className='py-2.5 pr-3 text-xs'>
-                      <span className='font-semibold text-green-600'>
-                        {log.wet_kg}
-                      </span>{' '}
-                      /{' '}
-                      <span className='font-semibold text-blue-600'>
-                        {log.dry_kg}
-                      </span>{' '}
-                      /{' '}
-                      <span className='font-semibold text-red-600'>
-                        {log.sanitary_kg}
-                      </span>{' '}
-                      /{' '}
-                      <span className='font-semibold text-amber-600'>
-                        {log.special_care_kg}
-                      </span>
-                      <div className='text-muted-foreground'>
-                        Total: {log.total_kg} kg
-                      </div>
-                    </td>
-                    <td className='py-2.5 pr-3 text-xs font-medium text-emerald-600'>
-                      {log.compost_output_kg} kg
-                    </td>
-                    <td className='py-2.5 pr-3 text-xs'>
-                      <div>{log.collector_name}</div>
-                      <div className='text-muted-foreground'>
-                        {log.vendor_name || 'On-site'}
-                      </div>
-                    </td>
-                    <td className='py-2.5 pr-3'>
-                      <Badge
-                        variant={
-                          log.status === 'verified_by_vendor'
-                            ? 'default'
-                            : 'secondary'
-                        }
-                        className='text-xs capitalize'
-                      >
-                        {log.status.replace(/_/g, ' ')}
-                      </Badge>
-                    </td>
-                    <td className='py-2.5 text-right'>
-                      <div className='flex justify-end gap-1.5'>
-                        {['bwg_owner', 'platform_admin'].includes(
-                          profile.role
-                        ) && (
-                          <Button
-                            size='sm'
-                            variant='outline'
-                            className='h-7 gap-1 px-2 text-xs'
-                            onClick={() => openEditDialog(log)}
-                          >
-                            <Edit3 className='h-3 w-3' />
-                            Correct
-                          </Button>
+            {logs.length === 0 ? (
+              <div className='py-8 text-center text-sm text-muted-foreground'>
+                No waste logs submitted yet.
+                {sites.length > 0 && profile.role !== 'nagar_nigam' && (
+                  <div className='mt-3'>
+                    <Link to='/entry'>
+                      <Button size='sm' className='gap-1.5'>
+                        <ClipboardPlus className='h-4 w-4' />
+                        Submit First Daily Log
+                      </Button>
+                    </Link>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <table className='w-full text-left text-sm'>
+                <thead>
+                  <tr className='border-b text-xs text-muted-foreground'>
+                    <th className='py-2 pr-3'>Date</th>
+                    <th className='py-2 pr-3'>BWG Site</th>
+                    <th className='py-2 pr-3'>Wet / Dry / San / Spc (kg)</th>
+                    <th className='py-2 pr-3'>Compost</th>
+                    <th className='py-2 pr-3'>Vendor / Collector</th>
+                    <th className='py-2 pr-3'>Status</th>
+                    <th className='py-2 text-right'>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {logs.map((log) => (
+                    <tr key={log.id} className='border-b last:border-0'>
+                      <td className='py-2.5 pr-3 font-mono text-xs'>
+                        {log.log_date}
+                      </td>
+                      <td className='py-2.5 pr-3 font-medium'>
+                        {log.site_name || log.site_id}
+                        {log.gst_invoice_no && (
+                          <div className='text-xs text-muted-foreground'>
+                            GST Inv: {log.gst_invoice_no}
+                          </div>
                         )}
-                        {profile.role === 'vendor' &&
-                          log.status !== 'verified_by_vendor' && (
+                      </td>
+                      <td className='py-2.5 pr-3 text-xs'>
+                        <span className='font-semibold text-green-600'>
+                          {log.wet_kg}
+                        </span>{' '}
+                        /{' '}
+                        <span className='font-semibold text-blue-600'>
+                          {log.dry_kg}
+                        </span>{' '}
+                        /{' '}
+                        <span className='font-semibold text-red-600'>
+                          {log.sanitary_kg}
+                        </span>{' '}
+                        /{' '}
+                        <span className='font-semibold text-amber-600'>
+                          {log.special_care_kg}
+                        </span>
+                        <div className='text-muted-foreground'>
+                          Total: {log.total_kg} kg
+                        </div>
+                      </td>
+                      <td className='py-2.5 pr-3 text-xs font-medium text-emerald-600'>
+                        {log.compost_output_kg} kg
+                      </td>
+                      <td className='py-2.5 pr-3 text-xs'>
+                        <div>{log.collector_name}</div>
+                        <div className='text-muted-foreground'>
+                          {log.vendor_name || 'On-site'}
+                        </div>
+                      </td>
+                      <td className='py-2.5 pr-3'>
+                        <Badge
+                          variant={
+                            log.status === 'verified_by_vendor'
+                              ? 'default'
+                              : 'secondary'
+                          }
+                          className='text-xs capitalize'
+                        >
+                          {log.status.replace(/_/g, ' ')}
+                        </Badge>
+                      </td>
+                      <td className='py-2.5 text-right'>
+                        <div className='flex justify-end gap-1.5'>
+                          {['bwg_owner', 'platform_admin'].includes(
+                            profile.role
+                          ) && (
                             <Button
                               size='sm'
+                              variant='outline'
                               className='h-7 gap-1 px-2 text-xs'
-                              onClick={() => handleVendorVerify(log.id)}
+                              onClick={() => openEditDialog(log)}
                             >
-                              <CheckCircle2 className='h-3 w-3' />
-                              Verify
+                              <Edit3 className='h-3 w-3' />
+                              Correct
                             </Button>
                           )}
-                        {profile.role === 'nagar_nigam' && (
-                          <span className='text-xs text-muted-foreground'>
-                            Audit View
-                          </span>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                          {profile.role === 'vendor' &&
+                            log.status !== 'verified_by_vendor' && (
+                              <Button
+                                size='sm'
+                                className='h-7 gap-1 px-2 text-xs'
+                                onClick={() => handleVendorVerify(log.id)}
+                              >
+                                <CheckCircle2 className='h-3 w-3' />
+                                Verify
+                              </Button>
+                            )}
+                          {profile.role === 'nagar_nigam' && (
+                            <span className='text-xs text-muted-foreground'>
+                              Audit View
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
           </CardContent>
         </Card>
 
-        {/* Owner Weight Correction Modal (Writes immutable Audit Trail) */}
+        {/* Owner Weight Correction Modal */}
         <Dialog
           open={Boolean(editingLog)}
           onOpenChange={(o) => !o && setEditingLog(null)}
@@ -477,7 +526,7 @@ export function SwmDashboardView() {
               <div className='col-span-2'>
                 <Label>Mandatory Audit Reason</Label>
                 <Input
-                  placeholder='e.g. Weighbridge slip #412 verified +5 kg wet waste'
+                  placeholder='Reason for weighbridge / record correction'
                   value={editReason}
                   onChange={(e) => setEditReason(e.target.value)}
                 />

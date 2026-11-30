@@ -44,8 +44,7 @@ Free-tier production architecture for **200–300 daily active users** sharing S
 
 1. Open your Supabase Dashboard → **SQL Editor**.
 2. Paste and run [`supabase/migrations/001_swm2026_schema.sql`](supabase/migrations/001_swm2026_schema.sql).
-3. *(Optional Lucknow pilot data)* Paste and run [`supabase/migrations/002_demo_seed_lucknow.sql`](supabase/migrations/002_demo_seed_lucknow.sql).
-4. **Important for 200–300 users:** Supabase's default built-in auth email is capped at 2 emails/hour. Configure free Custom SMTP (**Brevo** 300/day or **Resend** 100/day) under **Project Settings → Authentication → SMTP Settings**.
+3. **Important for 200–300 users:** Supabase's default built-in auth email is capped at 2 emails/hour. Configure free Custom SMTP (**Brevo** 300/day or **Resend** 100/day) under **Project Settings → Authentication → SMTP Settings**.
 
 ---
 

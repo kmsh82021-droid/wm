@@ -29,9 +29,9 @@ export function AppSidebar() {
       <SidebarFooter>
         <NavUser
           user={{
-            name: profile.full_name || sidebarData.user.name,
-            email: profile.email || sidebarData.user.email,
-            avatar: '/avatars/shadcn.jpg',
+            name: profile?.full_name || 'Account',
+            email: profile?.email || '',
+            avatar: '',
           }}
         />
       </SidebarFooter>

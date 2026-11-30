@@ -45,13 +45,15 @@ const ROLE_META: Record<
 
 export function RoleContextBanner() {
   const { t } = useT()
-  const { mode, profile, setDemoRole } = useWmAuthStore()
+  const profile = useWmAuthStore((s) => s.profile)
   const pathname = useRouterState({ select: (s) => s.location.pathname })
   const [health, setHealth] = useState<WorkerHealth | null>(null)
 
   useEffect(() => {
     void fetchWorkerHealth().then(setHealth)
   }, [])
+
+  if (!profile) return null
 
   const roleLabel =
     profile.role === 'bwg_owner'
@@ -68,7 +70,7 @@ export function RoleContextBanner() {
 
   return (
     <div className='no-print mb-5 space-y-3'>
-      {/* Mobile-first quick pill nav (matches wm.mp4 thumb-friendly layout) */}
+      {/* Mobile-first quick pill nav */}
       <div className='grid grid-cols-4 gap-1.5 sm:hidden'>
         <Link to='/'>
           <Button
@@ -112,7 +114,7 @@ export function RoleContextBanner() {
         </Link>
       </div>
 
-      {/* Role & Live Stack Status Bar */}
+      {/* Live Account & Stack Status Bar */}
       <div className='flex flex-col gap-3 rounded-xl border bg-card p-3.5 shadow-xs lg:flex-row lg:items-center lg:justify-between'>
         <div className='flex flex-wrap items-center gap-2'>
           <Badge className={`gap-1.5 px-2.5 py-1 ${ROLE_META[profile.role].color}`}>
@@ -120,8 +122,12 @@ export function RoleContextBanner() {
             {roleLabel}
           </Badge>
           <span className='text-sm font-medium'>{profile.full_name}</span>
+          <span className='text-xs text-muted-foreground'>{profile.email}</span>
+        </div>
+
+        <div className='flex flex-wrap items-center gap-2'>
           <Badge variant='outline' className='text-xs'>
-            {mode === 'live' ? t.liveModeBanner : 'Demo Pilot · Lucknow'}
+            {t.liveModeBanner}
           </Badge>
           {health && (
             <Badge
@@ -136,38 +142,6 @@ export function RoleContextBanner() {
             </Badge>
           )}
         </div>
-
-        {/* Interactive Role Switcher when in Demo Mode so founder can demo all 3 views */}
-        {mode === 'demo' ? (
-          <div className='flex flex-wrap items-center gap-1.5'>
-            <span className='mr-1 text-xs text-muted-foreground'>
-              Preview Role:
-            </span>
-            {(
-              [
-                ['bwg_owner', 'Client Owner'],
-                ['site_manager', 'Site Mgr'],
-                ['vendor', 'Vendor'],
-                ['nagar_nigam', 'Nagar Nigam'],
-              ] as const
-            ).map(([roleKey, label]) => (
-              <Button
-                key={roleKey}
-                size='sm'
-                variant={profile.role === roleKey ? 'default' : 'outline'}
-                className='h-7 px-2.5 text-xs'
-                onClick={() => setDemoRole(roleKey)}
-              >
-                {label}
-              </Button>
-            ))}
-            <Link to='/sign-in'>
-              <Button size='sm' variant='secondary' className='h-7 px-2.5 text-xs'>
-                Live Login
-              </Button>
-            </Link>
-          </div>
-        ) : null}
       </div>
 
       {profile.role === 'nagar_nigam' && (

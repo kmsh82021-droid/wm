@@ -484,6 +484,12 @@ create policy "bwg_org_admin_write" on public.bwg_organizations for all to authe
   using ((public.get_my_profile()).role = 'platform_admin')
   with check ((public.get_my_profile()).role = 'platform_admin');
 
+drop policy if exists "bwg_org_owner_insert" on public.bwg_organizations;
+create policy "bwg_org_owner_insert" on public.bwg_organizations for insert to authenticated
+  with check (
+    (public.get_my_profile()).role in ('platform_admin', 'bwg_owner')
+  );
+
 -- Registered Vendors (visible to all authenticated users for Rule 6(g) verification)
 drop policy if exists "vendors_select" on public.registered_vendors;
 create policy "vendors_select" on public.registered_vendors for select to authenticated using (true);
@@ -492,6 +498,12 @@ drop policy if exists "vendors_admin_write" on public.registered_vendors;
 create policy "vendors_admin_write" on public.registered_vendors for all to authenticated
   using ((public.get_my_profile()).role = 'platform_admin')
   with check ((public.get_my_profile()).role = 'platform_admin');
+
+drop policy if exists "vendors_member_insert" on public.registered_vendors;
+create policy "vendors_member_insert" on public.registered_vendors for insert to authenticated
+  with check (
+    (public.get_my_profile()).role in ('platform_admin', 'bwg_owner', 'vendor')
+  );
 
 -- Sites
 drop policy if exists "sites_select" on public.sites;

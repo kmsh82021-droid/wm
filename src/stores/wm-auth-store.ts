@@ -1,51 +1,12 @@
 import { create } from 'zustand'
 import { supabase, type UserProfile, type UserRole } from '@/lib/supabase'
 
-const DEMO_PROFILES: Record<Exclude<UserRole, 'platform_admin'>, UserProfile> = {
-  bwg_owner: {
-    id: 'demo-owner-1',
-    email: 'owner@gomtigrand.in',
-    full_name: 'Vikram Singh (BWG Owner)',
-    role: 'bwg_owner',
-    bwg_org_id: '11111111-1111-4111-8111-111111111101',
-    ulb_code: 'LMC_LUCKNOW',
-    preferred_lang: 'en',
-  },
-  site_manager: {
-    id: 'demo-mgr-1',
-    email: 'priya@gomtigrand.in',
-    full_name: 'Priya Verma (Site Manager)',
-    role: 'site_manager',
-    bwg_org_id: '11111111-1111-4111-8111-111111111101',
-    ulb_code: 'LMC_LUCKNOW',
-    preferred_lang: 'hi',
-  },
-  vendor: {
-    id: 'demo-vendor-1',
-    email: 'ops@zivicnexus.com',
-    full_name: 'Amit Verma (Registered Vendor)',
-    role: 'vendor',
-    vendor_id: '22222222-2222-4222-8222-222222222201',
-    ulb_code: 'LMC_LUCKNOW',
-    preferred_lang: 'en',
-  },
-  nagar_nigam: {
-    id: 'demo-ulb-1',
-    email: 'sanitation.zone4@lmc.up.nic.in',
-    full_name: 'Lucknow Nagar Nigam Inspector',
-    role: 'nagar_nigam',
-    ulb_code: 'LMC_LUCKNOW',
-    preferred_lang: 'hi',
-  },
-}
-
 interface WmAuthState {
   initialized: boolean
-  mode: 'live' | 'demo'
   accessToken: string | null
-  profile: UserProfile
-  setDemoRole: (role: Exclude<UserRole, 'platform_admin'>) => void
+  profile: UserProfile | null
   initAuth: () => Promise<void>
+  refreshProfile: () => Promise<void>
   signInLive: (email: string, password: string) => Promise<{ error?: string }>
   signUpLive: (
     email: string,
@@ -78,22 +39,16 @@ async function loadSupabaseProfile(
   }
 }
 
-export const useWmAuthStore = create<WmAuthState>((set) => ({
-  initialized: false,
-  mode: 'demo',
-  accessToken: null,
-  profile: DEMO_PROFILES.bwg_owner,
+let authListenerAttached = false
 
-  setDemoRole: (role) =>
-    set({
-      mode: 'demo',
-      accessToken: null,
-      profile: DEMO_PROFILES[role],
-    }),
+export const useWmAuthStore = create<WmAuthState>((set, get) => ({
+  initialized: false,
+  accessToken: null,
+  profile: null,
 
   initAuth: async () => {
     if (!supabase) {
-      set({ initialized: true, mode: 'demo' })
+      set({ initialized: true, profile: null, accessToken: null })
       return
     }
     const {
@@ -108,34 +63,43 @@ export const useWmAuthStore = create<WmAuthState>((set) => ({
       )
       set({
         initialized: true,
-        mode: 'live',
         accessToken: session.access_token,
         profile,
       })
     } else {
-      set({ initialized: true, mode: 'demo', accessToken: null })
+      set({ initialized: true, accessToken: null, profile: null })
     }
 
-    supabase.auth.onAuthStateChange(async (_event, nextSession) => {
-      if (nextSession?.user) {
-        const profile = await loadSupabaseProfile(
-          nextSession.user.id,
-          nextSession.user.email || '',
-          nextSession.user.user_metadata
-        )
-        set({
-          mode: 'live',
-          accessToken: nextSession.access_token,
-          profile,
-        })
-      } else {
-        set({
-          mode: 'demo',
-          accessToken: null,
-          profile: DEMO_PROFILES.bwg_owner,
-        })
-      }
-    })
+    if (!authListenerAttached) {
+      authListenerAttached = true
+      supabase.auth.onAuthStateChange(async (_event, nextSession) => {
+        if (nextSession?.user) {
+          const profile = await loadSupabaseProfile(
+            nextSession.user.id,
+            nextSession.user.email || '',
+            nextSession.user.user_metadata
+          )
+          set({
+            initialized: true,
+            accessToken: nextSession.access_token,
+            profile,
+          })
+        } else {
+          set({
+            initialized: true,
+            accessToken: null,
+            profile: null,
+          })
+        }
+      })
+    }
+  },
+
+  refreshProfile: async () => {
+    const current = get().profile
+    if (!supabase || !current) return
+    const fresh = await loadSupabaseProfile(current.id, current.email)
+    set({ profile: fresh })
   },
 
   signInLive: async (email, password) => {
@@ -152,7 +116,7 @@ export const useWmAuthStore = create<WmAuthState>((set) => ({
         data.session.user.user_metadata
       )
       set({
-        mode: 'live',
+        initialized: true,
         accessToken: data.session.access_token,
         profile,
       })
@@ -181,7 +145,7 @@ export const useWmAuthStore = create<WmAuthState>((set) => ({
         data.session.user.user_metadata
       )
       set({
-        mode: 'live',
+        initialized: true,
         accessToken: data.session.access_token,
         profile,
       })
@@ -193,9 +157,8 @@ export const useWmAuthStore = create<WmAuthState>((set) => ({
   signOutLive: async () => {
     if (supabase) await supabase.auth.signOut()
     set({
-      mode: 'demo',
       accessToken: null,
-      profile: DEMO_PROFILES.bwg_owner,
+      profile: null,
     })
   },
 }))

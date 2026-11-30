@@ -28,7 +28,7 @@ import { RoleContextBanner } from './role-banner'
 
 export function AnalyticsReportsView() {
   const { t, lang } = useT()
-  const { mode, profile, accessToken } = useWmAuthStore()
+  const { profile, accessToken } = useWmAuthStore()
   const { sites, vendors, logs, auditTrail, loadData } = useWasteDataStore()
 
   const [siteFilter, setSiteFilter] = useState('all')
@@ -39,17 +39,17 @@ export function AnalyticsReportsView() {
   const [archiving, setArchiving] = useState(false)
 
   useEffect(() => {
-    void loadData(mode, profile)
-  }, [mode, profile, loadData])
+    void loadData(profile)
+  }, [profile, loadData])
 
   useEffect(() => {
     const activeSiteId = siteFilter !== 'all' ? siteFilter : sites[0]?.id
-    if (mode === 'live' && accessToken && activeSiteId) {
+    if (accessToken && activeSiteId) {
       void fetchArchiveSnapshots(activeSiteId, accessToken)
         .then(setSnapshots)
         .catch(() => {})
     }
-  }, [mode, accessToken, siteFilter, sites])
+  }, [accessToken, siteFilter, sites])
 
   const filteredLogs = useMemo(() => {
     return logs.filter((l) => {
@@ -90,20 +90,19 @@ export function AnalyticsReportsView() {
     )
   }, [filteredLogs])
 
+  if (!profile) return null
+
   const handleArchiveToMongo = async () => {
     const targetSiteId = siteFilter !== 'all' ? siteFilter : sites[0]?.id
-    if (!targetSiteId) return
+    if (!targetSiteId || !accessToken) {
+      toast.error('Select a site before archiving a snapshot.')
+      return
+    }
     const periodLabel =
       fromDate && toDate
         ? `${fromDate} to ${toDate}`
         : new Date().toISOString().slice(0, 7)
 
-    if (mode !== 'live' || !accessToken) {
-      toast.info(
-        'Sign in with live Supabase Auth to save compliance snapshots into MongoDB Atlas.'
-      )
-      return
-    }
     setArchiving(true)
     try {
       const saved = await saveArchiveSnapshot(
@@ -116,7 +115,7 @@ export function AnalyticsReportsView() {
         accessToken
       )
       setSnapshots((prev) => [saved, ...prev])
-      toast.success('Compliance snapshot archived to MongoDB Atlas M0!')
+      toast.success('Compliance snapshot archived to MongoDB Atlas!')
     } catch (err) {
       toast.error(
         err instanceof Error ? err.message : 'MongoDB archive snapshot failed'
@@ -139,7 +138,6 @@ export function AnalyticsReportsView() {
       <Main>
         <RoleContextBanner />
 
-        {/* Printable Report Header (visible cleanly when printing to Hindi/English PDF) */}
         <div className='mb-4 hidden border-b pb-3 print:block'>
           <h1 className='text-xl font-bold'>
             {lang === 'hi'
@@ -152,10 +150,9 @@ export function AnalyticsReportsView() {
           </p>
         </div>
 
-        {/* Filters & Export Actions */}
         <Card className='no-print mb-4'>
           <CardHeader>
-            <CardTitle>Filter Matrix & Compliance Exports</CardTitle>
+            <CardTitle>Filter Matrix &amp; Compliance Exports</CardTitle>
             <CardDescription>
               Use Browser Print-to-PDF for crisp selectable Hindi/Devanagari
               annual returns (Rule 6h — June 30 filing).
@@ -218,6 +215,7 @@ export function AnalyticsReportsView() {
                 variant='outline'
                 size='sm'
                 className='gap-1.5'
+                disabled={filteredLogs.length === 0}
                 onClick={() => exportLogsToCsv(filteredLogs)}
               >
                 <Download className='h-4 w-4' />
@@ -232,7 +230,7 @@ export function AnalyticsReportsView() {
                 <Printer className='h-4 w-4' />
                 {t.printPdf}
               </Button>
-              {profile.role !== 'nagar_nigam' && (
+              {profile.role !== 'nagar_nigam' && sites.length > 0 && (
                 <Button
                   variant='secondary'
                   size='sm'
@@ -248,7 +246,6 @@ export function AnalyticsReportsView() {
           </CardContent>
         </Card>
 
-        {/* Filtered Summary Table */}
         <Card className='mb-4'>
           <CardHeader>
             <CardTitle>
@@ -293,7 +290,6 @@ export function AnalyticsReportsView() {
           </CardContent>
         </Card>
 
-        {/* Append-Only Audit Trail */}
         <Card className='mb-4'>
           <CardHeader>
             <CardTitle className='flex items-center gap-2'>
@@ -302,7 +298,7 @@ export function AnalyticsReportsView() {
             </CardTitle>
             <CardDescription>
               Every weight correction or vendor verification is permanently
-              logged and visible to Nagar Nigam & Environment Auditors.
+              logged and visible to Nagar Nigam &amp; Environment Auditors.
             </CardDescription>
           </CardHeader>
           <CardContent className='space-y-3'>

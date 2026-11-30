@@ -2,8 +2,8 @@ import { useState } from 'react'
 import { z } from 'zod'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useNavigate } from '@tanstack/react-router'
-import { Loader2, LogIn, UserPlus } from 'lucide-react'
+import { Link, useNavigate } from '@tanstack/react-router'
+import { Globe, Loader2, LogIn, UserPlus } from 'lucide-react'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
 import { type UserRole } from '@/lib/supabase'
@@ -47,7 +47,7 @@ export function UserAuthForm({
     useState<Exclude<UserRole, 'platform_admin'>>('bwg_owner')
 
   const navigate = useNavigate()
-  const { signInLive, signUpLive, setDemoRole } = useWmAuthStore()
+  const { signInLive, signUpLive } = useWmAuthStore()
 
   const form = useForm<z.infer<typeof formSchema>>({
     resolver: zodResolver(formSchema),
@@ -80,7 +80,7 @@ export function UserAuthForm({
         setIsSignUp(false)
         return
       }
-      toast.success('Account created & signed in to Supabase!')
+      toast.success('Account created & signed in!')
       void navigate({ to: targetPath, replace: true })
       return
     }
@@ -91,14 +91,8 @@ export function UserAuthForm({
       toast.error(res.error)
       return
     }
-    toast.success(`Signed in live as ${data.email}`)
+    toast.success(`Signed in as ${data.email}`)
     void navigate({ to: targetPath, replace: true })
-  }
-
-  const enterDemo = (role: Exclude<UserRole, 'platform_admin'>) => {
-    setDemoRole(role)
-    toast.info(`Switched to Lucknow Pilot Demo (${role})`)
-    void navigate({ to: redirectTo || '/', replace: true })
   }
 
   return (
@@ -113,7 +107,7 @@ export function UserAuthForm({
             <div className='space-y-1.5'>
               <Label>Full Name</Label>
               <Input
-                placeholder='e.g. Vikram Singh'
+                placeholder='Enter your full name'
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
               />
@@ -143,7 +137,7 @@ export function UserAuthForm({
           name='email'
           render={({ field }) => (
             <FormItem>
-              <FormLabel>Email (Supabase Auth)</FormLabel>
+              <FormLabel>Email</FormLabel>
               <FormControl>
                 <Input placeholder='name@organization.in' {...field} />
               </FormControl>
@@ -172,7 +166,7 @@ export function UserAuthForm({
           ) : (
             <LogIn />
           )}
-          {isSignUp ? 'Create Live Supabase Account' : 'Sign In with Supabase'}
+          {isSignUp ? 'Create Account' : 'Sign In'}
         </Button>
 
         <Button
@@ -183,45 +177,16 @@ export function UserAuthForm({
         >
           {isSignUp
             ? 'Already have an account? Sign in'
-            : 'Need a new live account? Register here'}
+            : 'Need a new account? Register here'}
         </Button>
 
-        <div className='relative my-1'>
-          <div className='absolute inset-0 flex items-center'>
-            <span className='w-full border-t' />
-          </div>
-          <div className='relative flex justify-center text-xs uppercase'>
-            <span className='bg-background px-2 text-muted-foreground'>
-              Or preview 3-Role Lucknow Pilot
-            </span>
-          </div>
-        </div>
-
-        <div className='grid grid-cols-3 gap-2'>
-          <Button
-            variant='outline'
-            type='button'
-            size='sm'
-            onClick={() => enterDemo('bwg_owner')}
-          >
-            Client
-          </Button>
-          <Button
-            variant='outline'
-            type='button'
-            size='sm'
-            onClick={() => enterDemo('vendor')}
-          >
-            Vendor
-          </Button>
-          <Button
-            variant='outline'
-            type='button'
-            size='sm'
-            onClick={() => enterDemo('nagar_nigam')}
-          >
-            Nagar Nigam
-          </Button>
+        <div className='pt-2 text-center'>
+          <Link to='/landing'>
+            <Button variant='outline' type='button' size='sm' className='gap-1.5'>
+              <Globe className='h-3.5 w-3.5' />
+              View Public Impact Page
+            </Button>
+          </Link>
         </div>
       </form>
     </Form>
