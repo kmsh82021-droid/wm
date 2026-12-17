@@ -52,8 +52,12 @@ export const useWmAuthStore = create<WmAuthState>((set, get) => ({
   setEmbedError: (error) => set({ embedError: error }),
 
   initAuth: async () => {
+    if (get().profile && get().accessToken) {
+      set({ initialized: true })
+      return
+    }
     if (!supabase) {
-      set({ initialized: true, profile: null, accessToken: null })
+      set({ initialized: true })
       return
     }
     const {
@@ -71,7 +75,7 @@ export const useWmAuthStore = create<WmAuthState>((set, get) => ({
         accessToken: session.access_token,
         profile,
       })
-    } else {
+    } else if (!get().profile) {
       set({ initialized: true, accessToken: null, profile: null })
     }
 

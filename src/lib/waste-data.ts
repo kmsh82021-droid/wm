@@ -8,6 +8,44 @@ import {
   type WasteAuditEntry,
   type WasteSite,
 } from '@/lib/supabase'
+import {
+  getZnBridgeCredentials,
+  requestZnEmbedRefresh,
+} from '@/lib/zn-embed-bridge'
+
+async function callZnWorkspaceApi<T>(
+  method: 'GET' | 'POST',
+  body?: Record<string, unknown>
+): Promise<{ data?: T; error?: string }> {
+  const creds = getZnBridgeCredentials()
+  if (!creds) return { error: 'Zivic Nexus workspace session not ready.' }
+  try {
+    const res = await fetch(`${creds.apiOrigin}/api/inquiries/embed-workspace`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${creds.token}`,
+        ...(method === 'POST' ? { 'Content-Type': 'application/json' } : {}),
+      },
+      ...(method === 'POST' ? { body: JSON.stringify(body || {}) } : {}),
+    })
+    const json = (await res.json().catch(() => ({}))) as T & {
+      ok?: boolean
+      error?: string
+    }
+    if (!res.ok) {
+      if (res.status === 401) requestZnEmbedRefresh()
+      return { error: json.error || `Workspace request failed (${res.status})` }
+    }
+    return { data: json }
+  } catch (err) {
+    return {
+      error:
+        err instanceof Error
+          ? err.message
+          : 'Unable to reach Zivic Nexus workspace API.',
+    }
+  }
+}
 
 export interface NewWasteLogInput {
   site_id: string
@@ -118,7 +156,43 @@ export const useWasteDataStore = create<WasteDataState>((set, get) => ({
   lastError: null,
 
   loadData: async (profile) => {
-    if (!supabase || !profile) {
+    if (!profile) {
+      set({
+        sites: [],
+        vendors: [],
+        logs: [],
+        auditTrail: [],
+        loading: false,
+        lastError: null,
+      })
+      return
+    }
+
+    const bridge = getZnBridgeCredentials()
+    if (bridge) {
+      set({ loading: true, lastError: null })
+      const { data, error } = await callZnWorkspaceApi<{
+        sites?: WasteSite[]
+        vendors?: RegisteredVendor[]
+        logs?: DailyWasteLog[]
+        auditTrail?: WasteAuditEntry[]
+      }>('GET')
+      if (error) {
+        set({ loading: false, lastError: error })
+        return
+      }
+      set({
+        sites: data?.sites || [],
+        vendors: data?.vendors || [],
+        logs: data?.logs || [],
+        auditTrail: data?.auditTrail || [],
+        loading: false,
+        lastError: null,
+      })
+      return
+    }
+
+    if (!supabase) {
       set({
         sites: [],
         vendors: [],
@@ -217,10 +291,20 @@ export const useWasteDataStore = create<WasteDataState>((set, get) => ({
   },
 
   addLog: async (input, profile) => {
-    if (!supabase) return { error: 'Supabase is not configured.' }
     if (profile.role === 'nagar_nigam') {
       return { error: 'Nagar Nigam (ULB) role is strictly read-only.' }
     }
+    if (getZnBridgeCredentials()) {
+      const { data, error } = await callZnWorkspaceApi<{ logs?: DailyWasteLog[] }>(
+        'POST',
+        { action: 'addLog', payload: input as unknown as Record<string, unknown> }
+      )
+      if (error) return { error }
+      if (data?.logs) set({ logs: data.logs })
+      else await get().loadData(profile)
+      return {}
+    }
+    if (!supabase) return { error: 'Supabase is not configured.' }
 
     const { error } = await supabase.from('daily_waste_logs').insert({
       site_id: input.site_id,
@@ -251,12 +335,24 @@ export const useWasteDataStore = create<WasteDataState>((set, get) => ({
   },
 
   correctLog: async (logId, patch, profile) => {
-    if (!supabase) return { error: 'Supabase is not configured.' }
     if (!['bwg_owner', 'platform_admin'].includes(profile.role)) {
       return {
         error: 'Only BWG Owner or Platform Admin can correct submitted weights.',
       }
     }
+    if (getZnBridgeCredentials()) {
+      const { data, error } = await callZnWorkspaceApi<{
+        logs?: DailyWasteLog[]
+        auditTrail?: WasteAuditEntry[]
+      }>('POST', { action: 'correctLog', payload: { logId, patch } })
+      if (error) return { error }
+      set((s) => ({
+        logs: data?.logs || s.logs,
+        auditTrail: data?.auditTrail || s.auditTrail,
+      }))
+      return {}
+    }
+    if (!supabase) return { error: 'Supabase is not configured.' }
 
     const { error } = await supabase
       .from('daily_waste_logs')
@@ -277,10 +373,22 @@ export const useWasteDataStore = create<WasteDataState>((set, get) => ({
   },
 
   verifyLogAsVendor: async (logId, profile) => {
-    if (!supabase) return { error: 'Supabase is not configured.' }
     if (!['vendor', 'platform_admin'].includes(profile.role)) {
       return { error: 'Only Registered Vendors can sign off pickups.' }
     }
+    if (getZnBridgeCredentials()) {
+      const { data, error } = await callZnWorkspaceApi<{
+        logs?: DailyWasteLog[]
+        auditTrail?: WasteAuditEntry[]
+      }>('POST', { action: 'verifyLogAsVendor', payload: { logId } })
+      if (error) return { error }
+      set((s) => ({
+        logs: data?.logs || s.logs,
+        auditTrail: data?.auditTrail || s.auditTrail,
+      }))
+      return {}
+    }
+    if (!supabase) return { error: 'Supabase is not configured.' }
     const { error } = await supabase
       .from('daily_waste_logs')
       .update({
@@ -296,10 +404,21 @@ export const useWasteDataStore = create<WasteDataState>((set, get) => ({
   },
 
   createSite: async (input, profile, onOrgLinked) => {
-    if (!supabase) return { error: 'Supabase is not configured.' }
     if (!['bwg_owner', 'platform_admin'].includes(profile.role)) {
       return { error: 'Only BWG Owners or Platform Admins can add sites.' }
     }
+    if (getZnBridgeCredentials()) {
+      const { data, error } = await callZnWorkspaceApi<{ sites?: WasteSite[] }>(
+        'POST',
+        { action: 'createSite', payload: input as unknown as Record<string, unknown> }
+      )
+      if (error) return { error }
+      if (data?.sites) set({ sites: data.sites })
+      else await get().loadData(profile)
+      if (onOrgLinked) await onOrgLinked()
+      return {}
+    }
+    if (!supabase) return { error: 'Supabase is not configured.' }
 
     let orgId = profile.bwg_org_id
     if (!orgId) {
@@ -346,10 +465,22 @@ export const useWasteDataStore = create<WasteDataState>((set, get) => ({
   },
 
   createVendor: async (input, profile) => {
-    if (!supabase) return { error: 'Supabase is not configured.' }
     if (profile.role === 'nagar_nigam') {
       return { error: 'Nagar Nigam (ULB) role is read-only.' }
     }
+    if (getZnBridgeCredentials()) {
+      const { data, error } = await callZnWorkspaceApi<{
+        vendors?: RegisteredVendor[]
+      }>('POST', {
+        action: 'createVendor',
+        payload: input as unknown as Record<string, unknown>,
+      })
+      if (error) return { error }
+      if (data?.vendors) set({ vendors: data.vendors })
+      else await get().loadData(profile)
+      return {}
+    }
+    if (!supabase) return { error: 'Supabase is not configured.' }
 
     const { error } = await supabase.from('registered_vendors').insert({
       company_name: input.company_name.trim(),
@@ -372,6 +503,16 @@ export const useWasteDataStore = create<WasteDataState>((set, get) => ({
   },
 
   updateSitePhoto: async (siteId, photoUrl) => {
+    if (getZnBridgeCredentials()) {
+      const { data } = await callZnWorkspaceApi<{ sites?: WasteSite[] }>(
+        'POST',
+        { action: 'updateSitePhoto', payload: { siteId, photoUrl } }
+      )
+      if (data?.sites) {
+        set({ sites: data.sites })
+        return
+      }
+    }
     if (!supabase) return
     await supabase
       .from('sites')
