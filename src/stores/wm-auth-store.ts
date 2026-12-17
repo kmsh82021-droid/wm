@@ -5,6 +5,8 @@ interface WmAuthState {
   initialized: boolean
   accessToken: string | null
   profile: UserProfile | null
+  embedError: string | null
+  setEmbedError: (error: string | null) => void
   initAuth: () => Promise<void>
   refreshProfile: () => Promise<void>
   signInLive: (email: string, password: string) => Promise<{ error?: string }>
@@ -45,6 +47,9 @@ export const useWmAuthStore = create<WmAuthState>((set, get) => ({
   initialized: false,
   accessToken: null,
   profile: null,
+  embedError: null,
+
+  setEmbedError: (error) => set({ embedError: error }),
 
   initAuth: async () => {
     if (!supabase) {
@@ -102,56 +107,16 @@ export const useWmAuthStore = create<WmAuthState>((set, get) => ({
     set({ profile: fresh })
   },
 
-  signInLive: async (email, password) => {
-    if (!supabase) return { error: 'Supabase is not configured' }
-    const { data, error } = await supabase.auth.signInWithPassword({
-      email,
-      password,
-    })
-    if (error) return { error: error.message }
-    if (data.session?.user) {
-      const profile = await loadSupabaseProfile(
-        data.session.user.id,
-        data.session.user.email || email,
-        data.session.user.user_metadata
-      )
-      set({
-        initialized: true,
-        accessToken: data.session.access_token,
-        profile,
-      })
+  signInLive: async () => {
+    return {
+      error: 'Direct sign-in is disabled. Open this workspace from Zivic Nexus.',
     }
-    return {}
   },
 
-  signUpLive: async (email, password, fullName, role) => {
-    if (!supabase) return { error: 'Supabase is not configured' }
-    const { data, error } = await supabase.auth.signUp({
-      email,
-      password,
-      options: {
-        data: {
-          full_name: fullName,
-          role,
-          ulb_code: 'LMC_LUCKNOW',
-        },
-      },
-    })
-    if (error) return { error: error.message }
-    if (data.session?.user) {
-      const profile = await loadSupabaseProfile(
-        data.session.user.id,
-        data.session.user.email || email,
-        data.session.user.user_metadata
-      )
-      set({
-        initialized: true,
-        accessToken: data.session.access_token,
-        profile,
-      })
-      return {}
+  signUpLive: async () => {
+    return {
+      error: 'Direct sign-up is disabled. Open this workspace from Zivic Nexus.',
     }
-    return { needsVerification: true }
   },
 
   signOutLive: async () => {

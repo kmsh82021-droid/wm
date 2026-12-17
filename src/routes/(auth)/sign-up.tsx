@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { SignUp } from '@/features/auth/sign-up'
+import { ZnAccessRestricted } from '@/components/zn-access-restricted'
 
 export const Route = createFileRoute('/(auth)/sign-up')({
-  component: SignUp,
+  component: ZnAccessRestricted,
 })

@@ -15,6 +15,7 @@ type Env = {
   CLOUDINARY_CLOUD_NAME?: string
   CLOUDINARY_API_KEY?: string
   CLOUDINARY_API_SECRET?: string
+  ZN_EMBED_SECRET?: string
 }
 
 type AuthUser = {
@@ -32,7 +33,35 @@ type Variables = {
 
 const app = new Hono<{ Bindings: Env; Variables: Variables }>()
 
-app.use('/api/*', cors())
+const ALLOWED_ZN_HOSTNAMES = new Set([
+  'zivicnexus.com',
+  'www.zivicnexus.com',
+  'wm.kmsh82021.workers.dev',
+  'localhost',
+  '127.0.0.1',
+])
+
+function isAllowedZnOrigin(originOrUrl: string | undefined | null): boolean {
+  if (!originOrUrl) return false
+  try {
+    const parsed = new URL(originOrUrl)
+    const host = parsed.hostname.toLowerCase()
+    if (ALLOWED_ZN_HOSTNAMES.has(host)) return true
+    if (host.endsWith('.zivicnexus.com')) return true
+    return false
+  } catch {
+    return false
+  }
+}
+
+app.use(
+  '/api/*',
+  cors({
+    origin: (origin) => (isAllowedZnOrigin(origin) ? origin : ''),
+    allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowHeaders: ['Content-Type', 'Authorization'],
+  })
+)
 
 // --- Crypto helpers (WebCrypto — < 0.2ms CPU on Cloudflare Workers Free) ----
 function toHex(buffer: ArrayBuffer): string {
@@ -58,6 +87,76 @@ async function sha1Hex(message: string): Promise<string> {
   const enc = new TextEncoder()
   const hash = await crypto.subtle.digest('SHA-1', enc.encode(message))
   return toHex(hash)
+}
+
+function base64UrlToBytes(b64u: string): Uint8Array {
+  const padded =
+    b64u.replace(/-/g, '+').replace(/_/g, '/') +
+    '='.repeat((4 - (b64u.length % 4)) % 4)
+  const bin = atob(padded)
+  const bytes = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+  return bytes
+}
+
+interface ZnEmbedClaims {
+  iss: string
+  aud: string
+  jti: string
+  iat: number
+  exp: number
+  zn_inquiry_id: string
+  zn_workspace_id: string
+  zn_inquiry_status: string
+  access_mode: 'read_write' | 'read_only'
+  zn_viewer: {
+    user_id: string
+    role: 'client' | 'vendor' | 'admin'
+    display_name: string
+    email: string
+  }
+  zn_participants: {
+    client: { id: string; name: string; email: string }
+    vendor: { id: string; business_name: string; email: string }
+  }
+  zn_context?: {
+    is_open_ended?: boolean
+    intake_answers?: Record<string, unknown>
+  }
+}
+
+async function verifyZnEmbedJwt(
+  token: string,
+  secret: string
+): Promise<ZnEmbedClaims | null> {
+  const parts = token.split('.')
+  if (parts.length !== 3) return null
+  const [headerB64, bodyB64, sigB64] = parts
+  const enc = new TextEncoder()
+  const key = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['verify']
+  )
+  const valid = await crypto.subtle.verify(
+    'HMAC',
+    key,
+    base64UrlToBytes(sigB64),
+    enc.encode(`${headerB64}.${bodyB64}`)
+  )
+  if (!valid) return null
+
+  const claims = JSON.parse(
+    new TextDecoder().decode(base64UrlToBytes(bodyB64))
+  ) as ZnEmbedClaims
+  const now = Math.floor(Date.now() / 1000)
+  if (typeof claims.exp !== 'number' || claims.exp < now) return null
+  if (!claims.zn_workspace_id || !claims.zn_inquiry_id || !claims.zn_viewer?.email) {
+    return null
+  }
+  return claims
 }
 
 // --- Supabase Auth + RLS verification helper --------------------------------
@@ -391,7 +490,267 @@ app.post('/api/archive/snapshot', requireAuth, async (c) => {
   }
 })
 
-// Fallback to Cloudflare Workers Static Assets (SPA)
-app.all('*', (c) => c.env.ASSETS.fetch(c.req.raw))
+// --- Zivic Nexus Embedded Workspace Auth Bridge (ZN-Embed-v1) -----------------
+app.post('/api/auth/zn-embed', async (c) => {
+  const { ZN_EMBED_SECRET, SUPABASE_URL, SUPABASE_SECRET_KEY } = c.env
+  if (!ZN_EMBED_SECRET || !SUPABASE_URL || !SUPABASE_SECRET_KEY) {
+    return c.json({ error: 'ZN embed bridge is not configured on Worker' }, 503)
+  }
+
+  const body = (await c.req.json().catch(() => ({}))) as { token?: string }
+  if (!body.token) {
+    return c.json({ error: 'Missing embed token' }, 400)
+  }
+
+  const claims = await verifyZnEmbedJwt(body.token, ZN_EMBED_SECRET)
+  if (!claims) {
+    return c.json({ error: 'Invalid or expired Zivic Nexus embed token' }, 401)
+  }
+
+  const sbHeaders = {
+    apikey: SUPABASE_SECRET_KEY,
+    Authorization: `Bearer ${SUPABASE_SECRET_KEY}`,
+    'Content-Type': 'application/json',
+  }
+
+  // 1. Get or provision isolated BWG Org + Site + Vendor link for this zn_workspace_id
+  let mapping: {
+    zn_workspace_id: string
+    zn_inquiry_id: string
+    bwg_org_id: string
+    site_id: string
+    vendor_id: string
+  } | null = null
+
+  try {
+    mapping = await withMongo(c.env, async (db) => {
+      return (await db
+        .collection('zn_workspace_mappings')
+        .findOne({ zn_workspace_id: claims.zn_workspace_id })) as typeof mapping
+    })
+  } catch {
+    mapping = null
+  }
+
+  if (!mapping) {
+    const intake = claims.zn_context?.intake_answers || {}
+    const allowedCats = new Set([
+      'hotel',
+      'hospital',
+      'rwa_society',
+      'college_school',
+      'mall_commercial',
+      'banquet_hall',
+      'office_campus',
+      'other',
+    ])
+    const rawCat = String(intake.generator_type || 'other').toLowerCase()
+    const bwgCategory = allowedCats.has(rawCat) ? rawCat : 'other'
+
+    // Create isolated BWG Organization
+    const orgRes = await fetch(`${SUPABASE_URL}/rest/v1/bwg_organizations`, {
+      method: 'POST',
+      headers: { ...sbHeaders, Prefer: 'return=representation' },
+      body: JSON.stringify({
+        name: claims.zn_participants.client.name || 'Zivic Client Organization',
+        category: bwgCategory,
+        compliance_mode: 'hybrid',
+      }),
+    })
+    const orgRows = (await orgRes.json()) as Array<{ id: string }>
+    const bwgOrgId = orgRows?.[0]?.id
+    if (!bwgOrgId) {
+      return c.json({ error: 'Failed to provision BWG organization' }, 500)
+    }
+
+    // Create isolated Site for this inquiry
+    const siteAddress = String(
+      intake.site_ward_or_address || intake.address || 'Registered Inquiry Site'
+    )
+    const siteRes = await fetch(`${SUPABASE_URL}/rest/v1/sites`, {
+      method: 'POST',
+      headers: { ...sbHeaders, Prefer: 'return=representation' },
+      body: JSON.stringify({
+        bwg_org_id: bwgOrgId,
+        name: `${claims.zn_participants.client.name || 'Client'} — Inquiry Site`,
+        address: siteAddress,
+        onsite_capacity_kg_day: Number(intake.estimated_daily_waste_kg) || 0,
+      }),
+    })
+    const siteRows = (await siteRes.json()) as Array<{ id: string }>
+    const siteId = siteRows?.[0]?.id
+
+    // Create isolated Registered Vendor entry for this inquiry
+    const vendRes = await fetch(`${SUPABASE_URL}/rest/v1/registered_vendors`, {
+      method: 'POST',
+      headers: { ...sbHeaders, Prefer: 'return=representation' },
+      body: JSON.stringify({
+        company_name: claims.zn_participants.vendor.business_name || 'Zivic Vendor',
+        registration_type: 'ulb_empaneled',
+        registration_number: `ZN-${claims.zn_inquiry_id.slice(0, 8).toUpperCase()}`,
+        contact_email: claims.zn_participants.vendor.email || null,
+        verified_by_platform: true,
+      }),
+    })
+    const vendRows = (await vendRes.json()) as Array<{ id: string }>
+    const vendorId = vendRows?.[0]?.id
+
+    if (siteId && vendorId) {
+      await fetch(`${SUPABASE_URL}/rest/v1/vendor_site_links`, {
+        method: 'POST',
+        headers: sbHeaders,
+        body: JSON.stringify({
+          vendor_id: vendorId,
+          site_id: siteId,
+          streams_covered: ['wet', 'dry', 'sanitary', 'special_care'],
+          active: true,
+        }),
+      })
+    }
+
+    if (!siteId || !vendorId) {
+      return c.json({ error: 'Failed to provision isolated site/vendor link' }, 500)
+    }
+
+    mapping = {
+      zn_workspace_id: claims.zn_workspace_id,
+      zn_inquiry_id: claims.zn_inquiry_id,
+      bwg_org_id: bwgOrgId,
+      site_id: siteId,
+      vendor_id: vendorId,
+    }
+
+    await withMongo(c.env, async (db) => {
+      await db.collection('zn_workspace_mappings').updateOne(
+        { zn_workspace_id: claims.zn_workspace_id },
+        { $set: { ...mapping, created_at: new Date().toISOString() } },
+        { upsert: true }
+      )
+    }).catch(() => {})
+  }
+
+  // 2. Ensure viewer Supabase Auth user & scoped profile exist
+  const wmRole =
+    claims.zn_viewer.role === 'admin'
+      ? 'platform_admin'
+      : claims.zn_viewer.role === 'vendor'
+      ? 'vendor'
+      : 'bwg_owner'
+
+  await fetch(`${SUPABASE_URL}/auth/v1/admin/users`, {
+    method: 'POST',
+    headers: sbHeaders,
+    body: JSON.stringify({
+      email: claims.zn_viewer.email,
+      email_confirm: true,
+      user_metadata: {
+        full_name: claims.zn_viewer.display_name,
+        role: wmRole,
+      },
+    }),
+  }).catch(() => null)
+
+  // Generate magic link token_hash for seamless client-side verifyOtp
+  const linkRes = await fetch(`${SUPABASE_URL}/auth/v1/admin/generate_link`, {
+    method: 'POST',
+    headers: sbHeaders,
+    body: JSON.stringify({
+      type: 'magiclink',
+      email: claims.zn_viewer.email,
+    }),
+  })
+  if (!linkRes.ok) {
+    return c.json({ error: 'Failed to generate workspace auth link' }, 500)
+  }
+  const linkJson = (await linkRes.json()) as {
+    id?: string
+    user?: { id?: string }
+    hashed_token?: string
+    properties?: { hashed_token?: string }
+  }
+  const tokenHash = linkJson.properties?.hashed_token || linkJson.hashed_token
+  let authUserId = linkJson.id || linkJson.user?.id
+
+  if (!authUserId) {
+    const existingProfRes = await fetch(
+      `${SUPABASE_URL}/rest/v1/profiles?email=eq.${encodeURIComponent(claims.zn_viewer.email)}&select=id&limit=1`,
+      { headers: sbHeaders }
+    ).catch(() => null)
+    if (existingProfRes?.ok) {
+      const rows = (await existingProfRes.json()) as Array<{ id?: string }>
+      authUserId = rows?.[0]?.id
+    }
+  }
+
+  if (authUserId) {
+    await fetch(`${SUPABASE_URL}/rest/v1/profiles`, {
+      method: 'POST',
+      headers: { ...sbHeaders, Prefer: 'resolution=merge-duplicates' },
+      body: JSON.stringify({
+        id: authUserId,
+        email: claims.zn_viewer.email,
+        full_name: claims.zn_viewer.display_name,
+        role: wmRole,
+        bwg_org_id: wmRole === 'bwg_owner' ? mapping.bwg_org_id : null,
+        vendor_id: wmRole === 'vendor' ? mapping.vendor_id : null,
+      }),
+    })
+  }
+
+  return c.json({
+    ok: true,
+    email: claims.zn_viewer.email,
+    token_hash: tokenHash,
+    role: wmRole,
+    active_site_id: mapping.site_id,
+    bwg_org_id: mapping.bwg_org_id,
+    vendor_id: mapping.vendor_id,
+    access_mode: claims.access_mode,
+    zn_inquiry_id: claims.zn_inquiry_id,
+  })
+})
+
+// Fallback to Cloudflare Workers Static Assets (SPA) — ONLY accessible via Zivic Nexus iframe
+app.all('*', async (c) => {
+  const url = new URL(c.req.url)
+  const isStaticAsset =
+    url.pathname.startsWith('/assets/') ||
+    /\.(js|css|png|jpg|jpeg|webp|svg|ico|woff2?|json|map)$/i.test(url.pathname)
+
+  if (!isStaticAsset) {
+    const fetchDest = (c.req.header('Sec-Fetch-Dest') || '').toLowerCase()
+    const referer = c.req.header('Referer') || ''
+    const isDirectDocument = fetchDest === 'document'
+    const hasAllowedReferer = isAllowedZnOrigin(referer)
+
+    if (isDirectDocument || !hasAllowedReferer) {
+      return new Response(
+        `<!doctype html><html><head><meta charset="utf-8"><meta name="robots" content="noindex,nofollow"><title>Access Restricted — Zivic Nexus</title></head><body style="margin:0;background:#fff7ed;color:#0f172a;font-family:system-ui,sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center;padding:24px"><div style="max-width:420px;text-align:center;background:#ffffff;border:1px solid rgba(234,88,12,.25);border-radius:16px;padding:28px;box-shadow:0 10px 30px rgba(15,23,42,.08)"><img src="/logo2.png" alt="Zivic Nexus" style="height:42px;margin:0 auto 14px;display:block" /><h1 style="font-size:18px;margin:0 0 8px">Access Restricted — Zivic Nexus Only</h1><p style="font-size:13px;color:#64748b;line-height:1.5;margin:0 0 18px">This Waste Management Live Portal uses your Zivic Nexus account automatically and cannot be opened directly in a browser.</p><a href="https://zivicnexus.com/inquiries" style="display:inline-block;background:#ea580c;color:#fff;text-decoration:none;font-weight:700;font-size:13px;padding:10px 18px;border-radius:10px">Open Zivic Nexus</a></div></body></html>`,
+        {
+          status: 403,
+          headers: {
+            'Content-Type': 'text/html; charset=utf-8',
+            'X-Robots-Tag': 'noindex, nofollow',
+            'Content-Security-Policy':
+              "frame-ancestors https://zivicnexus.com https://*.zivicnexus.com http://localhost:3000",
+          },
+        }
+      )
+    }
+  }
+
+  const res = await c.env.ASSETS.fetch(c.req.raw)
+  const contentType = res.headers.get('content-type') || ''
+  if (contentType.includes('text/html')) {
+    const next = new Response(res.body, res)
+    next.headers.set('X-Robots-Tag', 'noindex, nofollow')
+    next.headers.set(
+      'Content-Security-Policy',
+      'frame-ancestors https://zivicnexus.com https://*.zivicnexus.com http://localhost:3000'
+    )
+    return next
+  }
+  return res
+})
 
 export default app

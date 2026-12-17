@@ -132,25 +132,48 @@ export const useWasteDataStore = create<WasteDataState>((set, get) => ({
 
     set({ loading: true, lastError: null })
     try {
+      const activeSiteId =
+        typeof window !== 'undefined'
+          ? sessionStorage.getItem('zn_active_site_id')
+          : null
+      const activeVendorId =
+        typeof window !== 'undefined'
+          ? sessionStorage.getItem('zn_active_vendor_id')
+          : null
+
+      let sitesQuery = supabase
+        .from('sites')
+        .select('*, bwg_organizations(name)')
+        .order('created_at', { ascending: false })
+      let vendorsQuery = supabase
+        .from('registered_vendors')
+        .select('*')
+        .order('company_name', { ascending: true })
+      let logsQuery = supabase
+        .from('daily_waste_logs')
+        .select('*, sites(name), registered_vendors(company_name)')
+        .order('log_date', { ascending: false })
+        .limit(200)
+      let auditQuery = supabase
+        .from('waste_log_audit_trail')
+        .select('*, sites(name)')
+        .order('edited_at', { ascending: false })
+        .limit(100)
+
+      if (activeSiteId) {
+        sitesQuery = sitesQuery.eq('id', activeSiteId)
+        logsQuery = logsQuery.eq('site_id', activeSiteId)
+        auditQuery = auditQuery.eq('site_id', activeSiteId)
+      }
+      if (activeVendorId) {
+        vendorsQuery = vendorsQuery.eq('id', activeVendorId)
+      }
+
       const [sitesRes, vendorsRes, logsRes, auditRes] = await Promise.all([
-        supabase
-          .from('sites')
-          .select('*, bwg_organizations(name)')
-          .order('created_at', { ascending: false }),
-        supabase
-          .from('registered_vendors')
-          .select('*')
-          .order('company_name', { ascending: true }),
-        supabase
-          .from('daily_waste_logs')
-          .select('*, sites(name), registered_vendors(company_name)')
-          .order('log_date', { ascending: false })
-          .limit(200),
-        supabase
-          .from('waste_log_audit_trail')
-          .select('*, sites(name)')
-          .order('edited_at', { ascending: false })
-          .limit(100),
+        sitesQuery,
+        vendorsQuery,
+        logsQuery,
+        auditQuery,
       ])
 
       if (sitesRes.error) throw sitesRes.error

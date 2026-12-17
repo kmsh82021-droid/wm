@@ -2,13 +2,11 @@ import {
   Building2,
   ClipboardPlus,
   FileBarChart2,
-  Globe,
   LayoutDashboard,
   MessageSquareWarning,
   Palette,
   Recycle,
   Settings,
-  ShieldCheck,
   UserCog,
 } from 'lucide-react'
 import { type SidebarData } from '../types'
@@ -17,13 +15,13 @@ export const sidebarData: SidebarData = {
   user: {
     name: 'Zivic Nexus',
     email: 'ops@zivicnexus.com',
-    avatar: '/avatars/shadcn.jpg',
+    avatar: '/logo2.png',
   },
   teams: [
     {
-      name: 'Zivic Nexus SWM',
+      name: 'Zivic Nexus',
       logo: Recycle,
-      plan: 'SWM Rules, 2026 · Lucknow',
+      plan: 'SWM Rules 2026 · Live Portal',
     },
   ],
   navGroups: [
@@ -58,18 +56,8 @@ export const sidebarData: SidebarData = {
       ],
     },
     {
-      title: 'Portal & Access',
+      title: 'Workspace',
       items: [
-        {
-          title: 'Public Impact Page',
-          url: '/landing',
-          icon: Globe,
-        },
-        {
-          title: 'Live Supabase Sign In',
-          url: '/sign-in',
-          icon: ShieldCheck,
-        },
         {
           title: 'Settings',
           icon: Settings,
